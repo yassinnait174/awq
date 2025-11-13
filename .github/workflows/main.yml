@@ -1,0 +1,55 @@
+name: Windows RDP Server
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 9999
+
+    steps:
+    - name: Download ngrok
+      run: |
+        Invoke-WebRequest https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+        Expand-Archive ngrok.zip
+        
+    - name: Enable RDP Access
+      run: |
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 1
+        
+    - name: Create RDP User
+      run: |
+        net user runneradmin YourPassword123! /add
+        net localgroup administrators runneradmin /add
+        
+    - name: Start ngrok
+      run: |
+        .\ngrok\ngrok.exe authtoken $Env:NGROK_AUTH_TOKEN
+        .\ngrok\ngrok.exe tcp 3389 --log=ngrok.log &
+      env:
+        NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+        
+    - name: Get RDP Connection Info
+      run: |
+        Start-Sleep -s 10
+        $ngrokLog = Get-Content ngrok.log
+        $ngrokLog | Select-String "started tunnel" | ForEach-Object {
+          $line = $_.ToString()
+          if ($line -match "url=tcp://(.+):(\d+)") {
+            Write-Host "============================================"
+            Write-Host "RDP Connection Details:"
+            Write-Host "Host: $($Matches[1])"
+            Write-Host "Port: $($Matches[2])"
+            Write-Host "Username: runneradmin"
+            Write-Host "Password: YourPassword123!"
+            Write-Host "============================================"
+          }
+        }
+        
+    - name: Keep Alive
+      run: |
+        Write-Host "RDP server is running. This will timeout after 6 hours (GitHub Actions limit)."
+        Start-Sleep -s 21600
